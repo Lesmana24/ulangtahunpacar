@@ -205,7 +205,7 @@
         </div>
 
         <div class="message-box" id="typewriter-text"></div>
-        
+
         <div class="gallery">
         <video controls muted autoplay loop>
                 <source src="video_2.mp4" type="video/mp4">
@@ -225,9 +225,16 @@
     // --- KONFIGURASI ---
     const PASSWORD = "080924"; 
     const MY_MESSAGE = "Selamat ulang tahun, Sayangku! 🎉❤️\n\nDi hari spesialmu ini, aku cuma ingin bilang terima kasih. Terima kasih sudah lahir ke dunia, terima kasih sudah bertahan sejauh ini, dan terima kasih sudah memilih aku untuk menemani setiap langkahmu. Kamu adalah anugerah terindah yang pernah Tuhan titipkan di hidupku.\n\nAku tahu hidup enggak selamanya mudah, tapi aku janji akan selalu ada di sampingmu, memegang tanganmu saat kamu takut, dan memelukmu saat kamu butuh sandaran. Semoga di usia yang baru ini, semesta memberikanmu kebahagiaan yang tak habis-habis, kesehatan yang terjaga, dan jalan yang mulus untuk semua impian besarmu.\n\nTetaplah jadi dirimu yang baik hati dan hangat. Aku sayang banget sama kamu, hari ini, besok, dan selamanya. Happy Birthday, Cantik! 🎂✨";
+    
+    // Sensitivitas (Semakin kecil angka ini, semakin mudah lilin mati)
+    const BLOW_THRESHOLD = 10; 
     // -------------------
 
     let audio = document.getElementById('bg-music');
+    let audioContext;
+    let microphone;
+    let analyser;
+    let scriptProcessor;
     
     function checkLogin() {
         const input = document.getElementById('pass-input').value;
@@ -241,33 +248,73 @@
     }
 
     function initMic() {
-        navigator.mediaDevices.getUserMedia({ audio: true })
+        // INI KUNCINYA: Mematikan semua fitur "pintar" browser
+        // agar suara angin (tiupan) tidak dianggap noise.
+        const constraints = { 
+            audio: { 
+                echoCancellation: false,
+                autoGainControl: false,
+                noiseSuppression: false 
+            } 
+        };
+
+        navigator.mediaDevices.getUserMedia(constraints)
         .then(function(stream) {
             document.getElementById('mic-status').innerText = "Silakan tiup lilinnya sekarang!";
-            const audioContext = new AudioContext();
-            const analyser = audioContext.createAnalyser();
-            const microphone = audioContext.createMediaStreamSource(stream);
-            const scriptProcessor = audioContext.createScriptProcessor(2048, 1, 1);
-            analyser.smoothingTimeConstant = 0.8;
-            analyser.fftSize = 1024;
+            
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioContext.createAnalyser();
+            microphone = audioContext.createMediaStreamSource(stream);
+            scriptProcessor = audioContext.createScriptProcessor(2048, 1, 1);
+
+            // Kita pakai TimeDomain (Gelombang suara) bukan Frekuensi
+            // Ini lebih peka terhadap tekanan udara (tiupan)
+            analyser.fftSize = 512; 
+
             microphone.connect(analyser);
             analyser.connect(scriptProcessor);
             scriptProcessor.connect(audioContext.destination);
             
+            // Resume audio context jika browser memblokir (autoplay policy)
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+
             scriptProcessor.onaudioprocess = function() {
                 const array = new Uint8Array(analyser.frequencyBinCount);
-                analyser.getByteFrequencyData(array);
-                let values = 0;
-                for (let i = 0; i < array.length; i++) { values += (array[i]); }
-                const average = values / array.length;
-                if(average > 80) { 
+                
+                // Ambil data gelombang suara (Time Domain)
+                analyser.getByteTimeDomainData(array);
+
+                let total = 0;
+                for (let i = 0; i < array.length; i++) {
+                    // 128 adalah titik hening (garis lurus). 
+                    // Kita hitung seberapa jauh gelombang lari dari 128.
+                    let value = array[i] - 128; 
+                    total += Math.abs(value);
+                }
+                
+                // Hitung rata-rata getaran
+                const average = total / array.length * 10; // Dikali 10 biar angkanya lebih gede
+
+                // Cek di console (Tekan F12) untuk melihat angkanya
+                console.log("Kekuatan Tiupan:", Math.round(average));
+
+                if(Math.round(average) > BLOW_THRESHOLD) { 
+                    console.log("LILIN MATI!");
                     blowCandle();
+                    
+                    // Stop proses mic agar hemat baterai
+                    scriptProcessor.disconnect();
+                    analyser.disconnect();
+                    microphone.disconnect();
                     stream.getTracks().forEach(track => track.stop());
                 }
             };
         })
         .catch(function(err) {
-            document.getElementById('mic-status').innerText = "Gagal akses mic. Klik tombol darurat di bawah.";
+            console.error(err);
+            document.getElementById('mic-status').innerText = "Gagal akses mic. Pastikan pakai HTTPS atau Localhost.";
         });
     }
 
@@ -290,7 +337,7 @@
         main.style.display = 'block';
         main.classList.add('fade-in');
         
-        audio.play().catch(error => console.log("User harus interaksi dulu utk play audio"));
+        audio.play().catch(error => console.log("Gagal play audio otomatis: ", error));
         runFireworks();
         createBalloons();
 
@@ -324,7 +371,7 @@
     }
 
     function runFireworks() {
-        var duration = 3 * 1000;
+        var duration = 5 * 1000;
         var animationEnd = Date.now() + duration;
         var defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 0 };
         function randomInRange(min, max) { return Math.random() * (max - min) + min; }
